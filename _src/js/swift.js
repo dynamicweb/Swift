@@ -137,16 +137,17 @@ window.addEventListener("DOMContentLoaded", () => {
     
     if (dropdownToggle) {
       let bsMenu = bootstrap.Dropdown.getOrCreateInstance(dropdownToggle);
-      let preventFocus = dropdownToggle.focus = () => {
-        /*do nothing*/
-      };
-      
+
       dropdown.addEventListener("mouseenter", () => {
         dropdownMenu.classList.add("mouseover");
+        // Bootstrap focuses the toggle on show - skip that when opening on hover
+        dropdownToggle.focus = () => {
+          /*do nothing*/
+        };
         try {
           bsMenu.show();
         } finally {
-          dropdownToggle.focus = preventFocus;
+          delete dropdownToggle.focus;
         }
       });
 
@@ -155,11 +156,22 @@ window.addEventListener("DOMContentLoaded", () => {
         bsMenu.hide();
       });
 
-      dropdownToggle.addEventListener("click", () => {
-        if (dropdownToggle.hasAttribute("href")) {
+      dropdownToggle.addEventListener("click", (event) => {
+        // Pointer clicks follow the link (the menu is already open on hover), keyboard Enter (detail 0) only toggles the menu
+        if (dropdownToggle.hasAttribute("href") && event.detail > 0) {
           window.location = dropdownToggle.getAttribute("href");
         }
       });
+
+      // Links acting as toggles do not react to Space natively
+      if (dropdownToggle.tagName === "A") {
+        dropdownToggle.addEventListener("keydown", (event) => {
+          if (event.key === " ") {
+            event.preventDefault();
+            bsMenu.toggle();
+          }
+        });
+      }
     }
   });
 });

@@ -1,7 +1,7 @@
 @inherits Dynamicweb.Rendering.ViewModelTemplate<Dynamicweb.Frontend.ParagraphViewModel>
 @using Dynamicweb.Frontend.Navigation
 @using Dynamicweb.Ecommerce.ProductCatalog
-@using Dynamicweb.Frontend
+@using Dynamicweb.Core.Encoders
 
 @functions {
 
@@ -93,10 +93,14 @@
 		navigationRoot = GetNavigationTreeFromPageId(navigationRootLink.PageId);
 	}
 	string clickable = "text-decoration-underline-hover text-decoration-accent-hover";
+
+	// Landmark name - the label. No aria-label when it is not set (this item type has no title)
+	string navigationLabel = Model.Item?.GetString("NavigationLabel")?.Trim();
+	string navigationLabelAttribute = !string.IsNullOrEmpty(navigationLabel) ? $"aria-label=\"{HtmlEncoder.HtmlEncode(navigationLabel)}\"" : string.Empty;
 }
 
 <div class="nav-wrapper megamenu-wrapper" data-swift-menu="@Model.ID">
-	<nav class="d-flex gap-2">
+	<nav class="d-flex gap-2" @(navigationLabelAttribute)>
 		@foreach (var rootNode in navigationRoot.Nodes.Where(node => node.ShowInMenu))
 		{
 			var rootNodeProductGroup = rootNode.GetProductGroup();
@@ -108,18 +112,33 @@
 			bool isMegaMenu = IsMegaMenu(rootNode, submenuType);
 			string submenuTypeCss = isMegaMenu ? "position-static" : string.Empty;
 			string dropdown = nodesExist ? "dropdown" : string.Empty;
-			string dropdownAttributes = nodesExist ? "role=\"button\" data-bs-toggle=\"dropdown\" data-bs-offset=\"0,0\" aria-expanded=\"false\"" : string.Empty;
+			string submenuId = $"submenu_{Model.ID}_{(!string.IsNullOrEmpty(rootNode.GroupId) ? rootNode.GroupId : rootNode.PageId.ToString())}";
+			string dropdownAttributes = nodesExist ? $"data-bs-toggle=\"dropdown\" data-bs-reference=\"parent\" data-bs-offset=\"0,0\" aria-expanded=\"false\" aria-controls=\"{submenuId}\"" : string.Empty;
 
 			<div class="nav-item @dropdown @submenuTypeCss">
 				@if (rootNode.IsClickable)
 				{
-					<a class="nav-link p-2 @clickable" href="@rootNode.Link" @dropdownAttributes @isActive(rootNode)>
+					<a class="nav-link p-2 @clickable" href="@rootNode.Link" @isActive(rootNode)>
 						<span class="text-wrap-nowrap">@rootNode.Name</span>
 					</a>
+
+					if (nodesExist)
+					{
+						<button type="button" class="nav-submenu-toggle" @(dropdownAttributes)>
+							<span class="visually-hidden">@Translate("Show submenu for") @(rootNode.Name)</span>
+							<span class="icon-1 pe-none">@ReadFile("/Files/Images/Icons/chevron-down.svg")</span>
+						</button>
+					}
+				}
+				else if (nodesExist)
+				{
+					<button type="button" class="nav-link p-2" @(dropdownAttributes)>
+						<span class="text-wrap-nowrap">@(rootNode.Name)</span>
+					</button>
 				}
 				else
 				{
-					<span class="nav-link p-2" @dropdownAttributes>
+					<span class="nav-link p-2">
 						<span class="text-wrap-nowrap">@rootNode.Name</span>
 					</span>
 				}
@@ -127,7 +146,7 @@
 				{
 					if (isMegaMenu)
 					{
-						<div class="dropdown-menu megamenu border-bottom py-4" data-dw-colorscheme="light">
+						<div class="dropdown-menu megamenu border-bottom py-4" id="@(submenuId)" data-dw-colorscheme="light">
 							<div data-swift-container class="overflow-y-auto">
 								<div class="grid">
 									<div class="g-col-@(promotionImageExists ? "8" : "12")">
@@ -194,7 +213,7 @@
 					}
 					else
 					{
-						<ul class="dropdown-menu dropdown-menu-shadow" data-dw-colorscheme="light">
+						<ul class="dropdown-menu dropdown-menu-shadow" id="@(submenuId)" data-dw-colorscheme="light">
 
 							@foreach (var subNode in rootNode.Nodes.Where(node => node.ShowInMenu))
 							{
