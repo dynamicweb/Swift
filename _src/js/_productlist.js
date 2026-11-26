@@ -193,8 +193,11 @@ const ProductList = (function () {
         }
 
         //Replace the markup
+        // The element holding the new markup, so htmx can wire up its hx- attributes (e.g. the favorite hearts) below
+        var swappedElement = null;
         if (swap == "innerHTML" || swap == "") {
           responseTargetElement.innerHTML = html;
+          swappedElement = responseTargetElement;
         } else if (swap == "afterend") {
           var tempDiv = document.createElement("div");
           tempDiv.innerHTML = html;
@@ -205,6 +208,7 @@ const ProductList = (function () {
             outerDiv,
             responseTargetElement.nextSibling
           );
+          swappedElement = outerDiv;
 
           var loadMoreArea = document.querySelector("#ProductListLoadMore");
           if (loadMoreArea) {
@@ -232,6 +236,11 @@ const ProductList = (function () {
             }
           }
         });
+
+        // Cards from "Load more" and facets are inserted with innerHTML, so htmx has not seen them yet: without this their favorite hearts do nothing
+        if (window.htmx && swappedElement) {
+          htmx.process(swappedElement);
+        }
 
         //Modal
         var requestType = formData.get("RequestType");

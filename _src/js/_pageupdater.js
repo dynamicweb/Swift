@@ -277,6 +277,10 @@ const PageUpdater = (function () {
           });
           document.dispatchEvent(event);
           clickedButton.dispatchEvent(event);
+
+          if (window.htmx) {
+            htmx.process(responseTargetElement);
+          }
         }
       }
     },

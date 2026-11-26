@@ -1,65 +1,133 @@
 @inherits ViewModelTemplate<ProductViewModel>
+@using Dynamicweb.Content
 @using Dynamicweb.Ecommerce.CustomerExperienceCenter.Favorites
 @using Dynamicweb.Rendering
 @using Dynamicweb.Ecommerce.ProductCatalog
+@using Microsoft.AspNetCore.Http.Extensions
 
 @{
-	string iconPath = "/Files/Images/Icons/";
-	string productId = Model.Id;
-	string variantId = Model.VariantId;
-	string productName = Model.Name;
-	string productPrice = Model.Price.ToStringInvariant();
-	string productDiscount = Model.Discount.ToStringInvariant();
-	string productPriceCurrency = Model.Price.CurrencyCode;
-
-	IEnumerable<FavoriteList> favoreiteLists = Pageview?.User?.ID != null ? Pageview.User.GetFavoriteLists() : new FavoriteList[] { };
-	int favoriteListId = GetViewParameter("ListId") != null ? GetViewParameterInt32("ListId") : 0;
-	favoriteListId = !string.IsNullOrEmpty(Dynamicweb.Context.Current.Request.QueryString.Get("FavoriteListId")) ? Convert.ToInt32(Dynamicweb.Context.Current.Request.QueryString.Get("FavoriteListId")) : favoriteListId;
-	string favoriteToggleType = favoriteListId == 0 && favoreiteLists.Count() > 1 ? "multiple-lists" : "single-list";
-	favoriteToggleType = !string.IsNullOrEmpty(Dynamicweb.Context.Current.Request.QueryString.Get("FavoriteListId")) ? "remove-from-list" : favoriteToggleType;
-
-	bool isInFavoriteList = Pageview?.User?.ID != null ? Pageview.User.IsProductInAnyFavoriteList(productId, variantId) : false;
-	string pageId = GetPageIdByNavigationTag("FavoriteServicePage") != 0 ? GetPageIdByNavigationTag("FavoriteServicePage").ToString() : "";
-	pageId = !string.IsNullOrEmpty(Dynamicweb.Context.Current.Request.QueryString.Get("FavoriteListId")) ? Pageview.Page.ID.ToString() : pageId;
-
+	var productId = Model.Id;
+	var variantId = Model.VariantId;
 	bool showButtonText = !string.IsNullOrEmpty(GetViewParameterString("ShowButtonText")) ? GetViewParameterBoolean("ShowButtonText") : false;
+	var paragraphId = GetViewParameterString("paragraphId");
+	// The out-of-band swap updates every button with the same key, so the key includes the variant: variants of one product (e.g. in a variants slider) must not share it.
+	var favoriteKey = $"{productId}|{variantId}|{paragraphId}";
+	// The IDs go into the JavaScript of hx-vals below
+	var jsProductId = Dynamicweb.Core.Encoders.HtmlEncoder.JavaScriptStringEncode(productId ?? string.Empty);
+	var jsVariantId = Dynamicweb.Core.Encoders.HtmlEncoder.JavaScriptStringEncode(variantId ?? string.Empty);
 
-	string url = "/Default.aspx?ID=" + pageId + "&ProductID=" + Dynamicweb.Context.Current?.Server.UrlEncode(productId) + "&VariantId=" + variantId + "&ProductVariantId=" + variantId + "&ShowButtonText=" + showButtonText + "&Redirect=False";
-	url += favoriteToggleType == "single-list" || favoriteToggleType == "remove-from-list" ? "&FavoriteListId=" + favoriteListId : "";
-	url += favoriteToggleType == "remove-from-list" ? "&FavoriteCmd=removeproductfromfavoritelist" : "";
+	// The Add to favorites paragraph passes the editor's button style and width; product cards pass none and keep the icon button.
+	var buttonStyle = GetViewParameterString("ButtonStyle");
+	var buttonWidth = GetViewParameterString("ButtonWidth");
+	var buttonCss = !string.IsNullOrEmpty(buttonStyle) ? $"btn btn-{buttonStyle} hstack gap-2 justify-content-center" : "btn btn-icon";
 
-	string buttonStyle = !string.IsNullOrEmpty(GetViewParameterString("ButtonStyle")) ? GetViewParameterString("ButtonStyle") : string.Empty;
-	string buttonWidth = !string.IsNullOrEmpty(GetViewParameterString("ButtonWidth")) ? GetViewParameterString("ButtonWidth") : string.Empty;
-
-	string filledFavoriteIcon = isInFavoriteList ? "" : "d-none";
-	string outlineFavoriteIcon = isInFavoriteList ? "d-none" : "";
-
-	string favoriteButtonId = $"FavoriteBtn_{productId}{variantId.Replace(".", "")}";
+	// Read unit and quantity from this product's own inputs (rendered by ProductAddToCart / QuantitySelector) instead of the first matching name on the page.
+	var productVariantKey = (variantId ?? string.Empty).Replace(".", "_");
+	var unitInputId = Dynamicweb.Core.Encoders.HtmlEncoder.JavaScriptStringEncode($"Unit_{productId}_{productVariantKey}");
+	var quantityInputId = Dynamicweb.Core.Encoders.HtmlEncoder.JavaScriptStringEncode($"Quantity_{productId}_{productVariantKey}");
+	// Fall back to the product's own minimum quantity and default unit, not a hard-coded 1, so a listing card without quantity/unit inputs never saves a quantity the product could not be bought with.
+	var minimumQuantity = Model.PurchaseMinimumQuantity ?? 0;
+	var fallbackQuantity = minimumQuantity > 0 ? minimumQuantity.ToString(System.Globalization.CultureInfo.InvariantCulture) : "1";
+	var fallbackUnitId = Dynamicweb.Core.Encoders.HtmlEncoder.JavaScriptStringEncode(Model.DefaultUnitId ?? string.Empty);
+	var unitAndQuantityScript = $"UnitID: document.getElementById('{unitInputId}')?.value || '{fallbackUnitId}', quantity: parseFloat(document.getElementById('{quantityInputId}')?.value) > 0 ? document.getElementById('{quantityInputId}').value : '{fallbackQuantity}'";
 }
 
-<button type="button" class="btn btn-@buttonStyle @buttonWidth swift_favorites-button" data-dw-button="@buttonStyle" id="@favoriteButtonId" onclick="swift.Favorites.Toggle(event, '@url', '@favoriteToggleType')" style="z-index: 1" data-product-id="@productId" data-variant-id="@variantId" data-product-name="@productName" data-product-price="@productPrice" data-product-discount="@productDiscount" data-product-currency="@productPriceCurrency">
-	<span class="favorite-icon">
-		<span class="text-nowrap in-list @filledFavoriteIcon" title="In list">
-			<span class="icon-2" aria-hidden="true">@ReadFile(iconPath + "heart-filled.svg")</span>
+@if (Pageview?.User is not null)
+{
+	var user = Pageview.User;
+	var favoriteLists = user.GetFavoriteLists() ?? new FavoriteList[] { };
+	bool isInFavoriteList = user.IsProductInAnyFavoriteList(productId, variantId);
+	// Post the command to the page by ID, not to the current URL: on a product page the friendly URL adds ProductID, which DW reads instead of the posted productId (a slider card would then toggle the page's product).
+	var pageId = Pageview.Page?.ID;
+	// Keep the rest of the page's query (GroupID, paging, sorting, facets): the response is this page rendered again, and its out-of-band swaps only reach
+	// the cards on screen if it renders the same product list. Without it a product list page renders other products, and htmx logs oobErrorNoTarget.
+	// The facets form posts its filters, so read the posted values too. LayoutTemplate is skipped: the facets form and "load more" ask for the clean layout, which has no favorite toast.
+	// The favorite command's own values are skipped too: the command's response renders this button again, with those values posted.
+	var commandQueryKeysToSkip = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "ID", "ProductID", "VariantID", "LayoutTemplate", "userid", "favoritelistid", "favoriteCmd", "productVariantId", "UnitID", "quantity", "skipDefault", "redirect" };
+	var pageQuery = new QueryBuilder();
+	foreach (var values in new[] { Dynamicweb.Context.Current?.Request?.QueryString, Dynamicweb.Context.Current?.Request?.Form })
+	{
+		foreach (var key in values?.AllKeys ?? new string[0])
+		{
+			if (!string.IsNullOrEmpty(key) && !commandQueryKeysToSkip.Contains(key))
+			{
+				// GetValues keeps a repeated key (multi-select facets) as separate values instead of one comma-joined value
+				pageQuery.Add(key, values!.GetValues(key)!);
+			}
+		}
+	}
+	// A copy gets ID and userid, so the page query passed on to the picker modal (jsPageQuery) stays without them: the modal adds its own
+	var commandUrl = Dynamicweb.Core.Encoders.HtmlEncoder.HtmlEncode("/Default.aspx" + new QueryBuilder(pageQuery) { { "ID", $"{pageId}" }, { "userid", $"{user.ID}" } });
+	// After the command DW redirects to the Referer, but it turns a Referer with an encoded space (a facet such as Brand=K2%20bikes) into {origin}/{origin}/..., which returns 404.
+	// So the command posts the page to redirect to: the browser's own path and query, the same page the Referer names. redirect=false is no option: the POST would
+	// render the product page of the posted productId. And the page from the command URL is no option either: for a lazy-loaded slider that is the slider's own page.
+	var redirectScript = "redirect: location.pathname + location.search";
+	var jsPageQuery = Dynamicweb.Core.Encoders.HtmlEncoder.JavaScriptStringEncode(pageQuery.ToString());
+	// Lazy-loaded product sliders listen for this to refresh their own favorite buttons (see Paragraph/Swift-v2_ProductComponentSlider.cshtml).
+	// Sent before the swap: the response's out-of-band swap replaces this button, and htmx drops its hx-on handlers before after-request.
+	var notifyFavoritesChanged = "if (!event.detail.isError) document.dispatchEvent(new CustomEvent('updated.swift.favorites'))";
+
+	@* z-index lifts the button above a product card's stretched link (as the Add to cart form does), otherwise a click opens the product page instead *@
+	<div data-swift-toggle-favorite="@(favoriteKey)" class="d-grid @(buttonWidth)" style="z-index: 1" hx-swap-oob="innerHTML:[data-swift-toggle-favorite='@(favoriteKey)']" >
+	@if (favoriteLists.Count() == 0)
+	{
+		<button class="@(buttonCss) align-self-center" data-dw-button="@(buttonStyle)" type="button"
+			data-bs-toggle="tooltip" data-bs-placement="top" title="@(!showButtonText ? Translate("Add to favorites") : null)"
+			hx-post="@(commandUrl)"
+			hx-vals="js:{ favoriteCmd: 'addproducttofavoritelist', productId: '@(jsProductId)', productVariantId: '@(jsVariantId)', @unitAndQuantityScript, @redirectScript }"
+			hx-swap="none"
+			hx-ext="swift-auth"
+			hx-on::before-swap="@(notifyFavoritesChanged)"
+		>
 			@if (showButtonText)
 			{
-				<span class="ms-2">@Translate("Remove from favorites")</span>
+				<span>@Translate("Add to favorites")</span>
 			}
-			else
-			{
-				<span class="visually-hidden">@Translate("Remove from favorites")</span>
-			}
-		</span>
-		<span class="text-nowrap not-in-list @outlineFavoriteIcon" title="Not in list">
-			<span class="icon-2" aria-hidden="true">@ReadFile(iconPath + "heart.svg")</span>
+			<span class="icon">
+				@ReadFile("/Files/Images/Icons/heart.svg")
+			</span>
+		</button>
+	}
+	else if (favoriteLists.Count() == 1)
+	{
+		var favoriteListId = favoriteLists.FirstOrDefault()?.ListId;
+		string favoriteCmd = isInFavoriteList ? "removeproductfromfavoritelist" : "addproducttofavoritelist";
+		<button class="@(buttonCss) align-self-center" data-dw-button="@(buttonStyle)" type="button"
+			data-bs-toggle="tooltip" data-bs-placement="top" title="@(!showButtonText ? Translate(isInFavoriteList ? "Remove from favorites" : "Add to favorites") : null)"
+			hx-post="@(commandUrl)&favoritelistid=@(favoriteListId)"
+			hx-vals="js:{ favoriteCmd: '@favoriteCmd', productId: '@(jsProductId)', productVariantId: '@(jsVariantId)', @unitAndQuantityScript, @redirectScript }"
+			hx-swap="none"
+			hx-ext="swift-auth"
+			hx-on::before-swap="@(notifyFavoritesChanged)"
+			>
 			@if (showButtonText)
 			{
-				<span class="ms-2">@Translate("Add to favorites")</span>
+				<span>@Translate(isInFavoriteList ? "Remove from favorites" : "Add to favorites")</span>
 			}
-			else
+			<span class="icon">
+				@ReadFile(isInFavoriteList ? "/Files/Images/Icons/heart-filled.svg" : "/Files/Images/Icons/heart.svg")
+			</span>
+		</button>
+	}
+	else if (favoriteLists.Count() > 1)
+	{
+		<button class="@(buttonCss) align-self-center" data-dw-button="@(buttonStyle)" type="button"
+			data-bs-toggle="tooltip" data-bs-placement="top" title="@(!showButtonText ? Translate(isInFavoriteList ? "Add or remove from favorites" : "Add to favorites") : null)"
+			hx-get="/dwapi/ecommerce/favorites/lists"
+			hx-vals="js:{ userid: '@(user?.ID)', pageId: '@(pageId)', pageQuery: '@(jsPageQuery)', productId: '@(jsProductId)', productVariantId: '@(jsVariantId)', @unitAndQuantityScript }"
+			hx-headers='{"x-dw-template": "/Designs/Swift-v2/eCom/ProductCatalog/Favorites/FavoritesModal.cshtml", "x-dw-culture": "@Pageview?.Area?.CultureInfo?.Name", "accept": "text/html"}'
+			hx-target="main"
+			hx-swap="beforeend"
+			hx-ext="swift-auth"
+			>
+			@if (showButtonText)
 			{
-				<span class="visually-hidden">@Translate("Add to favorites")</span>
+				<span>@Translate(isInFavoriteList ? "Add or remove from favorites" : "Add to favorites")</span>
 			}
-		</span>
-	</span>
-</button>
+			<span class="icon">
+				@ReadFile(isInFavoriteList ? "/Files/Images/Icons/heart-filled.svg" : "/Files/Images/Icons/heart.svg")
+			</span>
+		</button>
+	}
+	</div>
+}

@@ -1,0 +1,200 @@
+@inherits ViewModelTemplate<FavoriteListListViewModel>
+@using Dynamicweb.Frontend
+@using Dynamicweb.Rendering
+@using Dynamicweb.Ecommerce.Frontend
+@using Dynamicweb.Ecommerce.ProductCatalog
+@using Microsoft.AspNetCore.WebUtilities
+
+@{
+    var userId = Dynamicweb.Core.Converter.ToInt32(Dynamicweb.Context.Current?.Request.QueryString.Get("userId") ?? "0");
+    // Post to the page by ID, not to the current URL, so a product page's ProductID can't override the posted productId (see Components/ToggleFavorite.cshtml)
+    var pageId = Dynamicweb.Core.Converter.ToInt32(Dynamicweb.Context.Current?.Request.QueryString.Get("pageId") ?? "0");
+    // The page's own query (GroupID, paging, sorting, facets), already filtered by Components/ToggleFavorite.cshtml, so the command's response renders the same product cards.
+    // It round-trips through the browser, so parse it and let AddQueryString encode every key and value again.
+    var pageQuery = QueryHelpers.ParseQuery(Dynamicweb.Context.Current?.Request.QueryString.Get("pageQuery"));
+    var commandUrl = Dynamicweb.Core.Encoders.HtmlEncoder.HtmlEncode(QueryHelpers.AddQueryString($"/Default.aspx?ID={pageId}&userid={userId}", pageQuery));
+    // Lazy-loaded product sliders listen for this to refresh their own favorite buttons (see Paragraph/Swift-v2_ProductComponentSlider.cshtml)
+    var notifyFavoritesChanged = "if (event.detail.successful) document.dispatchEvent(new CustomEvent('updated.swift.favorites'))";
+    var productId = Dynamicweb.Context.Current?.Request.QueryString.Get("productId") ?? null;
+    var variantId = Dynamicweb.Context.Current?.Request.QueryString.Get("productVariantId") ?? null;
+    var unitId = Dynamicweb.Context.Current?.Request.QueryString.Get("UnitID") ?? null;
+    var quantity = Dynamicweb.Context.Current?.Request.QueryString.Get("quantity") ?? "1";
+    // An empty or non-positive quantity (e.g. no quantity input on the page) would be saved as 0, so default to 1
+    quantity = Dynamicweb.Core.Converter.ToDouble(quantity) > 0 ? quantity : "1";
+
+    // The values come from the query string, so serialize them rather than writing them into the hx-vals JSON by hand, and HTML-encode the result for the attribute
+    string FavoriteValues(string favoriteCmd, bool skipDefault = false)
+    {
+        var values = new Dictionary<string, string>
+        {
+            ["favoriteCmd"] = favoriteCmd,
+            ["productId"] = productId ?? string.Empty,
+            ["productVariantId"] = variantId ?? string.Empty,
+            ["UnitID"] = unitId ?? string.Empty,
+            ["quantity"] = quantity
+        };
+        if (skipDefault)
+        {
+            values["skipDefault"] = "true";
+        }
+        return Dynamicweb.Core.Encoders.HtmlEncoder.HtmlEncode(System.Text.Json.JsonSerializer.Serialize(values));
+    }
+}
+
+@* The modal closes on click, but is only removed once its request is done: htmx looks for the out-of-band targets (hearts, result toast) from the requesting
+   element's root, so a button removed before a slow response arrives updates nothing (#30058).
+   hx-vals: every command in the modal inherits the page to redirect to after it, the browser's own page (see Components/ToggleFavorite.cshtml) *@
+<div x-data="{showCreateForm: false}" class="modal fade" id="FavoritesModal" tabindex="-1" aria-labelledby="FavoritesUser" aria-hidden="true"
+    hx-vals="js:{ redirect: location.pathname + location.search }"
+    x-init="bootstrap.Modal.getOrCreateInstance($el).show();"
+    x-on:hide-bs-modal.dot="
+        const el = document.activeElement;
+        if (el && $el.contains(el)) el.blur();"
+    x-on:hidden-bs-modal.dot="
+        bootstrap.Modal.getOrCreateInstance($event.target).dispose();
+        if ($event.target.querySelector('.htmx-request')) {
+            $event.target.addEventListener('htmx:afterRequest', () => $event.target.remove(), { once: true });
+        } else {
+            $event.target.remove();
+        }"
+    >
+	<div class="modal-dialog pt-8">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">@Translate("Add to favorites")</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="@Translate("Close")"></button>
+            </div>
+            <div class="modal-body">
+                @if (Model.FavoriteLists is not null && Model.FavoriteLists.Any())
+                {
+                    <div x-show="showCreateForm === false">
+                        <p class="text-muted fs-7">@Translate("Choose the list to add the product to or create a new list")</p>
+                        <ul class="list-group overflow-y-auto" style="max-height: min(24rem, 50vh)">
+                            @foreach (var list in Model.FavoriteLists)
+                            {
+                                var listName = !string.IsNullOrEmpty(list.Name) ? list.Name : Translate("Untitled") + " #" + list.Id;
+                                var isInThisFavoriteList = list?.GetFavoriteProducts()?.Where(p => p.GetProduct()?.Id == productId && p.GetProduct()?.VariantId == variantId).Any() ?? false;
+                                var listProducts = list?.GetFavoriteProducts();
+
+                                <li class="list-group-item">
+                                    <button type="button" class="btn p-0 align-items-center text-start d-grid gap-3 w-100" style="grid-template-columns: auto 1fr auto"
+                                        hx-post="@(commandUrl)&favoritelistid=@(list?.Id)"
+                                        hx-vals="@(FavoriteValues(isInThisFavoriteList ? "removeproductfromfavoritelist" : "addproducttofavoritelist"))"
+                                        hx-swap="none"
+                                        hx-on::after-request="@(notifyFavoritesChanged)"
+                                        data-bs-dismiss="modal"
+                                        >
+                                        
+                                        <div class="d-grid gap-1" style="grid-template-columns: repeat(3, 35px)">
+                                            @if (listProducts?.Any() ?? false)
+                                            {
+                                                foreach (var favoriteProduct in listProducts.OrderByDescending(p => p.Id).Take(2))
+                                                {
+                                                    @if(favoriteProduct.GetProduct()?.DefaultImage?.TryGetImageFileViewModel(out var image) is true)
+                                                    {
+                                                        <div class="d-grid img-thumbnail" style="aspect-ratio: 1; place-items: center;">
+                                                            <img class="img-fluid" src="@(image?.ToGetImage(new(){Height = 22, Width = 22, Ratio = "1/1", Crop = Dynamicweb.Imaging.ImageHandling.CropMode.KeepAspectRatio }))" alt="@(Dynamicweb.Core.Encoders.HtmlEncoder.HtmlEncode(favoriteProduct.GetProduct()?.Name))" loading="lazy" decoding="async">
+                                                        </div>
+                                                    }
+                                                }
+                                                if(listProducts.Count > 2)
+                                                {
+                                                    <div class="d-grid img-thumbnail" style="background-color: color-mix(in srgb, var(--bs-body-color) 5%, var(--bs-body-bg)); aspect-ratio: 1; place-items: center;">
+                                                        <span class="icon text-muted hstack fs-8">
+                                                            @ReadFile("/Files/Images/Icons/plus.svg")
+                                                            @(listProducts.Count - 2)
+                                                        </span>   
+                                                    </div>
+                                                }
+                                            }
+                                            else {
+                                                <div class="d-grid img-thumbnail" style="background-color: color-mix(in srgb, var(--bs-body-color) 5%, var(--bs-body-bg)); aspect-ratio: 1; place-items: center;">
+                                                    <span class="icon text-muted hstack" style="width: 22px; height: 22px;">
+                                                        @ReadFile("/Files/Images/Icons/image.svg")
+                                                    </span>
+                                                </div>
+                                            }
+                                        </div>
+
+                                        <div class="vstack align-self-auto fs-7">
+                                            <span class="flex-fill">@(Dynamicweb.Core.Encoders.HtmlEncoder.HtmlEncode(listName))</span>
+                                            <span class="text-muted small">@(listProducts?.Count()) @Translate(listProducts?.Count() == 1 ? "product" : "products")</span>
+                                        </div>
+
+
+                                        <div class="icon">
+                                            <span>@ReadFile("/Files/Images/Icons/" + (isInThisFavoriteList ? "heart-filled.svg" : "heart.svg"))</span>
+                                        </div>
+                                    </button>
+                                </li>
+                            }
+                        </ul>
+                        <div class="modal-footer p-0 mt-3">
+                            <button type="button" class="btn btn-sm btn-outline-primary hstack" data-dw-button 
+                                @@click="showCreateForm = true">
+                                <span class="icon">
+                                    <span>@ReadFile("/Files/Images/Icons/plus.svg")</span>
+                                </span>
+                                <span class="ms-1">@Translate("Create new list")</span>
+                            </button>
+                        </div> 
+                    </div>
+                }
+                else {
+                    <div class="border p-3 rounded" style="--bs-border-style: dashed;" x-show="showCreateForm === false">
+                        <div class="d-grid align-items-center justify-content-center rounded-circle m-auto" style="width:4rem;aspect-ratio:1;background-color:rgba(var(--bs-body-color-rgb), .0275);">
+                            <span class="icon fs-4 text-muted">
+                                @ReadFile("/Files/Images/Icons/heart.svg")
+                            </span>
+                        </div>
+                        <div class="mt-3 text-center">
+                            <p class="mb-0">@Translate("It looks like you do not have any favorites yet")</p>
+                            <p class="text-muted fs-7">@Translate("Save and arrange the best things here until you are ready for them")</p>
+                        </div>
+                        <div class="hstack gap-2">
+                            <button type="button" class="btn btn-sm btn-primary hstack mx-auto" data-dw-button 
+                                @@click="showCreateForm = true">
+                                <span class="icon">
+                                    <span>@ReadFile("/Files/Images/Icons/plus.svg")</span>
+                                </span>
+                                <span class="ms-1">@Translate("Create list")</span>
+                            </button>
+                        </div>
+                    </div>
+                }
+                <form x-show="showCreateForm"
+                    x-data="{name: '', description: ''}"
+                    hx-post="@(commandUrl)"
+                    hx-vals="@(FavoriteValues("addproducttofavoritelist", skipDefault: true))"
+                    hx-swap="none"
+                    hx-on::after-request="@(notifyFavoritesChanged)"
+                    >
+                    <div>
+                        <p class="text-muted fs-7">@(Translate("Enter a name and description for the list"))</p>
+                        <div class="form-floating">
+                            <input type="text" class="form-control" name="name" id="name" placeholder="@(Translate("Name"))" value="" required x-model="name">
+                            <label for="name" class="form-label">@Translate("Name")</label>
+                        </div>
+                        <div class="form-floating mt-3">
+                            <input type="text" class="form-control" name="description" id="description" placeholder="@(Translate("Description (optional)"))" value="" x-model="description">
+                            <label for="description" class="form-label">@Translate("Description (optional)")</label>
+                        </div>
+                    </div>
+                    
+                    <div class="modal-footer p-0 mt-3">
+                        <button type="button" class="btn btn-sm btn-outline-secondary text-reset" data-dw-button
+                            @@click="showCreateForm = false">
+                            @(Translate("Cancel"))
+                        </button>
+                        <button type="submit" class="btn btn-sm btn-primary hstack" data-dw-button 
+                            data-bs-dismiss="modal"
+                            x-bind:disabled=" !name || name.trim() === '' "
+                            >
+                            <span class="ms-1">@Translate("Create list")</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>

@@ -1,0 +1,164 @@
+@inherits ViewModelTemplate<FavoriteListListViewModel>
+@using Dynamicweb.Frontend
+@using Dynamicweb.Rendering
+@using Dynamicweb.Ecommerce.Frontend
+@using Dynamicweb.Ecommerce.ProductCatalog
+
+@{
+    var request = Dynamicweb.Context.Current?.Request;
+    var userId = Dynamicweb.Core.Converter.ToInt32(request?.QueryString?.Get("userId") ?? "0");
+    var sourceListId = Dynamicweb.Core.Converter.ToInt32(request?.QueryString?.Get("favoriteListId") ?? "0");
+    var productId = request?.QueryString?.Get("productid") ?? string.Empty;
+    var variantId = request?.QueryString?.Get("productvariantid") ?? string.Empty;
+    var unitId = request?.QueryString?.Get("unitid") ?? string.Empty;
+    var quantity = request?.QueryString?.Get("quantity") ?? "1";
+    var productName = request?.QueryString?.Get("productName") ?? string.Empty;
+
+    var targetLists = Model.FavoriteLists?.Where(l => l.Id != sourceListId).ToList() ?? [];
+    var sourceList = Model.FavoriteLists?.FirstOrDefault(l => l.Id == sourceListId);
+    var sourceListName = !string.IsNullOrEmpty(sourceList?.Name) ? sourceList?.Name : (Translate("Untitled") + " #" + sourceListId);
+
+    var jsProductId = Dynamicweb.Core.Encoders.HtmlEncoder.JavaScriptStringEncode(productId);
+    var jsVariantId = Dynamicweb.Core.Encoders.HtmlEncoder.JavaScriptStringEncode(variantId);
+    var jsUnitId = Dynamicweb.Core.Encoders.HtmlEncoder.JavaScriptStringEncode(unitId);
+    var jsQuantity = Dynamicweb.Core.Encoders.HtmlEncoder.JavaScriptStringEncode(quantity);
+    var removeValues = Dynamicweb.Core.Encoders.HtmlEncoder.HtmlEncode(System.Text.Json.JsonSerializer.Serialize(new { favoriteCmd = "favoritelistremoveproduct", productid = productId, productvariantid = variantId }));
+}
+
+<div class="modal fade" id="moveFavoriteProductModal" tabindex="-1" aria-labelledby="MoveFavoriteProduct" aria-hidden="true"
+    x-data="{ targetListId: '' }"
+    x-init="bootstrap.Modal.getOrCreateInstance($el).show();"
+    x-on:hide-bs-modal.dot="
+        const el = document.activeElement;
+        if (el && $el.contains(el)) el.blur();"
+    x-on:hidden-bs-modal.dot="
+        bootstrap.Modal.getOrCreateInstance($event.target).dispose();
+        $event.target.remove();"
+    >
+    <div class="modal-dialog pt-8">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">@Translate("Move to another list")</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="@Translate("Cancel")"></button>
+            </div>
+            <div class="modal-body">
+                @if (targetLists.Any())
+                {
+                    @* Each text ends with its name, so every language can put the name last *@
+                    <p class="text-muted fs-7">
+                        @Translate("Choose a new list for") <span class="fw-bold text-body">@(Dynamicweb.Core.Encoders.HtmlEncoder.HtmlEncode(productName))</span>.
+                        @Translate("It is removed from") <span class="fw-bold text-body">@(Dynamicweb.Core.Encoders.HtmlEncoder.HtmlEncode(sourceListName))</span>.
+                    </p>
+                    <ul class="list-group overflow-y-auto" style="max-height: min(24rem, 50vh)">
+                        @foreach (var list in targetLists)
+                        {
+                            var listName = !string.IsNullOrEmpty(list.Name) ? list.Name : Translate("Untitled") + " #" + list.Id;
+                            var listProducts = list?.GetFavoriteProducts();
+                            // Adding a product the list already has is skipped by the backend, so moving there would only remove it from this list
+                            var alreadyInList = listProducts?.Any(p => p.ProductId == productId && (p.ProductVariantId ?? string.Empty) == variantId) is true;
+
+                            <li class="list-group-item">
+                                <label class="btn p-0 align-items-center text-start d-grid gap-3 w-100 @(alreadyInList ? "pe-none" : "")" style="grid-template-columns: auto 1fr auto" role="button" @(alreadyInList ? "aria-disabled=\"true\"" : "")>
+                                    <div class="d-grid gap-1 @(alreadyInList ? "opacity-50" : "")" style="grid-template-columns: repeat(3, 35px)">
+                                        @if (listProducts?.Any() ?? false)
+                                        {
+                                            foreach (var favoriteProduct in listProducts.OrderByDescending(p => p.Id).Take(2))
+                                            {
+                                                @if (favoriteProduct.GetProduct()?.DefaultImage?.TryGetImageFileViewModel(out var image) is true)
+                                                {
+                                                    <div class="d-grid img-thumbnail" style="aspect-ratio: 1; place-items: center;">
+                                                        <img class="img-fluid" src="@(image?.ToGetImage(new(){Height = 22, Width = 22, Ratio = "1/1", Crop = Dynamicweb.Imaging.ImageHandling.CropMode.KeepAspectRatio }))" alt="@(Dynamicweb.Core.Encoders.HtmlEncoder.HtmlEncode(favoriteProduct.GetProduct()?.Name))" loading="lazy" decoding="async">
+                                                    </div>
+                                                }
+                                            }
+                                            if (listProducts.Count > 2)
+                                            {
+                                                <div class="d-grid img-thumbnail" style="background-color: color-mix(in srgb, var(--bs-body-color) 5%, var(--bs-body-bg)); aspect-ratio: 1; place-items: center;">
+                                                    <span class="icon text-muted hstack fs-8">
+                                                        @ReadFile("/Files/Images/Icons/plus.svg")
+                                                        @(listProducts.Count - 2)
+                                                    </span>
+                                                </div>
+                                            }
+                                        }
+                                        else
+                                        {
+                                            <div class="d-grid img-thumbnail" style="background-color: color-mix(in srgb, var(--bs-body-color) 5%, var(--bs-body-bg)); aspect-ratio: 1; place-items: center;">
+                                                <span class="icon text-muted hstack" style="width: 22px; height: 22px;">
+                                                    @ReadFile("/Files/Images/Icons/image.svg")
+                                                </span>
+                                            </div>
+                                        }
+                                    </div>
+
+                                    <div class="vstack align-self-auto fs-7 @(alreadyInList ? "opacity-50" : "")">
+                                        <span class="flex-fill">@(Dynamicweb.Core.Encoders.HtmlEncoder.HtmlEncode(listName))</span>
+                                        <span class="text-muted small">@(listProducts?.Count()) @Translate(listProducts?.Count() == 1 ? "product" : "products")</span>
+                                    </div>
+
+                                    @if (alreadyInList)
+                                    {
+                                        <span class="hstack gap-1 text-muted fs-8 text-nowrap">
+                                            <span class="icon text-success">
+                                                @ReadFile("/Files/Images/Icons/check.svg")
+                                            </span>
+                                            @Translate("Already added")
+                                        </span>
+                                    }
+                                    else
+                                    {
+                                        <input class="form-check-input m-0" type="radio" name="targetListId" value="@(list?.Id)" x-model="targetListId">
+                                    }
+                                </label>
+                            </li>
+                        }
+                    </ul>
+                }
+                else
+                {
+                    <div class="border p-3 rounded" style="--bs-border-style: dashed;">
+                        <div class="d-grid align-items-center justify-content-center rounded-circle m-auto" style="width:4rem;aspect-ratio:1;background-color:rgba(var(--bs-body-color-rgb), .0275);">
+                            <span class="icon fs-4 text-muted">
+                                @ReadFile("/Files/Images/Icons/heart.svg")
+                            </span>
+                        </div>
+                        <div class="mt-3 text-center">
+                            <p class="mb-0">@Translate("There are no other lists to move the product to")</p>
+                            <p class="text-muted fs-7 mb-0">@Translate("Create another favorite list first")</p>
+                        </div>
+                    </div>
+                }
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" data-dw-button>@Translate("Cancel")</button>
+
+                @if (targetLists.Any())
+                {
+                    @* Step 2 - remove the product from the list it was moved away from, then refresh the list and close the modal. *@
+                    <button type="button" class="d-none" id="MoveFavoriteProductStep2"
+                        hx-post="?userid=@(userId)&favoritelistid=@(sourceListId)"
+                        hx-vals="@(removeValues)"
+                        hx-trigger="move-favorite-product-step-2"
+                        hx-select="[data-swift-favorite-list]"
+                        hx-target="[data-swift-favorite-list]"
+                        hx-swap="outerHTML"
+                        hx-replace-url="false"
+                        hx-ext="swift-auth"
+                        hx-on::after-request="bootstrap.Modal.getOrCreateInstance(document.getElementById('moveFavoriteProductModal')).hide();"
+                    ></button>
+
+                    @* Step 1 - add the product to the selected list. *@
+                    <button type="button" class="btn btn-primary btn-sm" data-dw-button
+                        x-bind:disabled="!targetListId"
+                        hx-post="?userid=@(userId)"
+                        hx-vals="js:{ favoriteCmd: 'favoritelistaddproduct', favoritelistid: document.querySelector('#moveFavoriteProductModal input[name=targetListId]:checked')?.value ?? '', productid: '@(jsProductId)', productvariantid: '@(jsVariantId)', UnitID: '@(jsUnitId)', quantity: '@(jsQuantity)' }"
+                        hx-swap="none"
+                        hx-replace-url="false"
+                        hx-ext="swift-auth"
+                        hx-on::after-request="if (event.detail.successful) { htmx.trigger('#MoveFavoriteProductStep2', 'move-favorite-product-step-2'); }"
+                    >@Translate("Move product")</button>
+                }
+            </div>
+        </div>
+    </div>
+</div>
