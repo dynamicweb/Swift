@@ -56,7 +56,16 @@ window.onpopstate = function () {
 // Function to initialize Bootstrap tooltips
 function initializeTooltips() {
   const tooltipTriggerList = document.querySelectorAll('[data-bs-toggle="tooltip"]');
-  [...tooltipTriggerList].map(tooltipTriggerEl => new bootstrap.Tooltip(tooltipTriggerEl));
+  [...tooltipTriggerList].map(tooltipTriggerEl => bootstrap.Tooltip.getOrCreateInstance(tooltipTriggerEl));
+}
+
+// Disposes the tooltips inside an element before htmx replaces it. Bootstrap appends an open tooltip to <body>,
+// so a trigger that is swapped out while hovered would otherwise leave its tooltip behind.
+function disposeTooltipsIn(element) {
+  if (!element) return;
+  const triggers = element.matches?.('[data-bs-toggle="tooltip"]') ? [element] : [];
+  triggers.push(...element.querySelectorAll('[data-bs-toggle="tooltip"]'));
+  triggers.forEach(triggerEl => bootstrap.Tooltip.getInstance(triggerEl)?.dispose());
 }
 
 // Function to reinitialize tooltips after HTMX updates
@@ -87,7 +96,9 @@ function secureExternalLinks() {
 // Make reinitializeTooltips available globally for HTMX
 window.reinitializeTooltips = reinitializeTooltips;
 
-window.addEventListener("htmx:afterRequest", reinitializeTooltips);
+// Dispose before the swap removes the triggers, and initialize once the new content is in place.
+window.addEventListener("htmx:beforeSwap", (evt) => disposeTooltipsIn(evt.detail.target));
+window.addEventListener("htmx:afterSettle", initializeTooltips);
 
 // Keeps --swift-header-height in sync with the page header, which changes with fonts, logo, breakpoints and banners.
 // Without a header it is 0; before this runs, the 100px fallback in _root.scss applies
